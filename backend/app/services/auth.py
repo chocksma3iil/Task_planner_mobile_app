@@ -90,15 +90,31 @@ def sign_up(
     db.add(account)
     db.commit()
     db.refresh(account)
-    # Notify the project owner that a self-signed member needs confirmation.
+    # Notify the project owner and all admins that a self-signed member
+    # needs confirmation.
     if status == PENDING and project_id is not None:
         project = db.get(Project, project_id)
-        if project is not None and project.owner_id is not None:
-            owner = db.get(Assignee, project.owner_id)
-            if owner is not None:
+        if project is not None:
+            # Notify the project owner.
+            if project.owner_id is not None:
+                owner = db.get(Assignee, project.owner_id)
+                if owner is not None:
+                    notification_service.notify_pending_signup(
+                        db,
+                        owner=owner,
+                        new_member=account,
+                        project_name=project.name,
+                    )
+            # Notify every admin so any admin can confirm the signup.
+            admins = db.scalars(
+                select(Assignee).where(Assignee.role == ADMIN)
+            ).all()
+            for admin in admins:
+                if admin.id == account.id:
+                    continue
                 notification_service.notify_pending_signup(
                     db,
-                    owner=owner,
+                    owner=admin,
                     new_member=account,
                     project_name=project.name,
                 )

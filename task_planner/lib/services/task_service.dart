@@ -24,10 +24,10 @@ class TaskService {
     final json = await _client.post('/tasks', {
       'project_id': projectId,
       'title': title,
-      'description': ?description,
+      'description': description,
       'priority': priority,
-      'due_date': ?_dateOnly(dueDate),
-      'assignee_id': ?assigneeId,
+      'due_date': _dateOnly(dueDate),
+      'assignee_id': assigneeId,
     });
     DataSync.instance.ping();
     return Task.fromJson(json as Map<String, dynamic>);

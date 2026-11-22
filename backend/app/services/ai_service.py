@@ -4,16 +4,18 @@ All AI methods return *proposals only*. Nothing is written to the database
 by this layer: a human must approve before any task/subtask is created.
 """
 
+import asyncio
 import json
 from datetime import date, timedelta
 from typing import Any
 
-from ..core.config import AI_BASE_URL, AI_MODEL, AI_PROVIDER, AI_TIMEOUT_SECONDS
+from ..core.config import AI_BASE_URL, AI_MODEL, AI_PROVIDER, AI_TIMEOUT_SECONDS, OPENROUTER_API_KEY
 from ..core.errors import AIServiceUnavailableError, ForbiddenError, NotFoundError
 from ..models import Assignee, Project, Task
 from .ai_providers.base import AIProvider, AIProviderError
 from .ai_providers.mock_provider import MockProvider
 from .ai_providers.ollama_provider import OllamaProvider
+from .ai_providers.openrouter_provider import OpenRouterProvider
 
 _PRIORITIES = {"low", "medium", "high"}
 _STATUSES = {"todo", "in_progress", "completed"}
@@ -22,6 +24,7 @@ _STATUSES = {"todo", "in_progress", "completed"}
 _PROVIDERS: dict[str, type[AIProvider]] = {
     "ollama": OllamaProvider,
     "mock": MockProvider,
+    "openrouter": OpenRouterProvider,
 }
 
 
@@ -33,6 +36,12 @@ def _provider() -> AIProvider:
     if provider_cls is OllamaProvider:
         return OllamaProvider(
             base_url=AI_BASE_URL,
+            model=AI_MODEL,
+            timeout=AI_TIMEOUT_SECONDS,
+        )
+    if provider_cls is OpenRouterProvider:
+        return OpenRouterProvider(
+            api_key=OPENROUTER_API_KEY,
             model=AI_MODEL,
             timeout=AI_TIMEOUT_SECONDS,
         )
@@ -122,15 +131,25 @@ class AIService:
         operation: str,
         json_mode: bool = True,
     ) -> str:
-        """Call the provider and turn provider failures into a readable 503."""
-        try:
-            return await self.provider.complete(
-                prompt,
-                operation=operation,
-                json_mode=json_mode,
-            )
-        except AIProviderError as exc:
-            raise AIServiceUnavailableError(str(exc)) from exc
+        """Call the provider and turn provider failures into a readable 503.
+
+        Retries up to 3 times with a short backoff so a transient model
+        failure (e.g. non-JSON output from a small free model) does not
+        immediately surface as a 503 to the caller.
+        """
+        last_error: Exception | None = None
+        for attempt in range(3):
+            try:
+                return await self.provider.complete(
+                    prompt,
+                    operation=operation,
+                    json_mode=json_mode,
+                )
+            except AIProviderError as exc:
+                last_error = exc
+                if attempt < 2:
+                    await asyncio.sleep(1 + attempt)
+        raise AIServiceUnavailableError(str(last_error)) from last_error
 
     async def propose_weekly_plan(self, project_id: int) -> dict[str, Any]:
         """Propose a weekly plan for a project (read-only proposal)."""
@@ -213,14 +232,15 @@ class AIService:
             for t in tasks
         ) or "(no tasks yet)"
         return (
-            f"You are a planning assistant for project '{project.name}'.\n"
-            f"Today is {today.isoformat()}.\n"
-            f"Existing tasks:\n{task_list}\n\n"
-            "Propose 3 to 5 NEW tasks for the coming week ("
-            f"{today.isoformat()} to {horizon.isoformat()}).\n"
-            "Do not repeat titles that already exist. Each task must be "
-            "concrete and independently actionable.\n"
-            "Return ONLY a JSON object with:\n"
+        f"You are a planning assistant for project '{project.name}'.\n"
+        f"Today is {today.isoformat()}.\n"
+        f"Existing tasks:\n{task_list}\n\n"
+        "You MUST propose 3 to 5 NEW tasks for the coming week ("
+        f"{today.isoformat()} to {horizon.isoformat()}).\n"
+        "Do not return an empty task list. Each task must be concrete and "
+        "independently actionable.\n"
+        "Do not repeat titles that already exist.\n"
+        "Return ONLY a JSON object with:\n"
             '{"title": "Weekly Plan", "tasks": [{"title": "...", '
             '"description": "...", "priority": "low|medium|high", '
             '"due_date": "YYYY-MM-DD or null", '
@@ -235,7 +255,8 @@ class AIService:
             f"Description: {task.description or ''}\n"
             f"Priority: {task.priority}\n"
             f"Due date: {task.due_date or 'none'}\n\n"
-            "Break this task into 3 to 6 concrete subtasks. Return ONLY a JSON "
+            "You MUST break this task into 3 to 6 concrete subtasks. "
+            "Do not return an empty subtask list. Return ONLY a JSON "
             'object: {"subtasks": [{"title": "...", "description": "...", '
             '"priority": "low|medium|high"}]}\n'
             "Do not include explanations outside the JSON."

@@ -326,6 +326,7 @@ class _TaskListState extends ConsumerState<TaskListWidget> {
                 canMutate: widget.canMutate && !_bulkMode,
                 isSelected: isSelected,
                 onComment: () => showCommentSheet(context, task.id),
+                onViewSubtasks: () => _showSubtasks(context, task),
               ),
             );
           },
@@ -499,6 +500,7 @@ class _TaskListState extends ConsumerState<TaskListWidget> {
           sortOrder: order++,
         );
       }
+      await ref.read(projectTasksProvider(projectId).notifier).refresh();
     } catch (e) {
       if (mounted) {
         showAppSnackBar(context, userMessage(e));
@@ -712,5 +714,65 @@ class _TaskListState extends ConsumerState<TaskListWidget> {
         showAppSnackBar(context, userMessage(e));
       }
     }
+  }
+
+  /// Shows the subtasks of [task] in a dedicated dialog, separate from the
+  /// normal task list. Subtasks are only visible after entering a task.
+  Future<void> _showSubtasks(BuildContext context, Task task) async {
+    final subtaskService = ref.read(subtaskServiceProvider);
+    List<Subtask> subs;
+    try {
+      subs = await subtaskService.list(task.id);
+    } catch (e) {
+      if (mounted) {
+        showAppSnackBar(context, userMessage(e));
+      }
+      return;
+    }
+    if (!mounted) return;
+    await showDialog<void>(
+      context: context,
+      builder: (_) => AlertDialog(
+        title: Text('Subtasks — ${task.title}'),
+        content: SizedBox(
+          width: double.maxFinite,
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              if (subs.isEmpty)
+                const Text('No subtasks yet.')
+              else
+                ...subs.map((s) => CheckboxListTile(
+                      value: s.completed,
+                      title: Text(s.title),
+                      subtitle: Text('Order: ${s.sortOrder}'),
+                      controlAffinity: ListTileControlAffinity.leading,
+                      contentPadding: EdgeInsets.zero,
+                      dense: true,
+                      onChanged: (v) async {
+                        await subtaskService.update(
+                          subtaskId: s.id,
+                          completed: v ?? false,
+                        );
+                        if (mounted) {
+                          showAppSnackBar(
+                            context,
+                            'Subtask updated.',
+                          );
+                        }
+                      },
+                    )),
+            ],
+          ),
+        ),
+        actions: [
+          FilledButton(
+            onPressed: () => Navigator.of(context).pop(),
+            child: const Text('Close'),
+          ),
+        ],
+      ),
+    );
   }
 }

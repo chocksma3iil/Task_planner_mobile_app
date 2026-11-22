@@ -89,6 +89,7 @@ def create_member(
             member=account,
             actor=actor,
             project_name=project.name if project else "",
+            password=password,
         )
         db.commit()
     return account

@@ -368,6 +368,7 @@ class _PlannerTabState extends ConsumerState<PlannerTab> {
       onDelete: () => _delete(task),
       onSwipe: (_) async => false,
       onTap: () => _openEdit(context, task),
+      onViewSubtasks: () => _showSubtasks(context, task),
       canMutate: canMutate,
     );
   }
@@ -388,7 +389,7 @@ class _PlannerTabState extends ConsumerState<PlannerTab> {
       return;
     }
     try {
-      await ref.read(taskServiceProvider).createTask(
+      final task = await ref.read(taskServiceProvider).createTask(
             projectId: projectId,
             title: draft.title,
             description: draft.description,
@@ -396,6 +397,18 @@ class _PlannerTabState extends ConsumerState<PlannerTab> {
             dueDate: draft.dueDate,
             assigneeId: draft.assigneeId,
           );
+      // Create subtasks after the task exists.
+      final subtaskService = ref.read(subtaskServiceProvider);
+      int order = 0;
+      for (final s in draft.subtasks) {
+        await subtaskService.create(
+          taskId: task.id,
+          title: s['title'] as String,
+          completed: s['completed'] as bool? ?? false,
+          sortOrder: order++,
+        );
+      }
+      await ref.read(projectTasksProvider(projectId).notifier).refresh();
     } catch (e) {
       if (context.mounted) {
         showAppSnackBar(context, userMessage(e));
@@ -647,7 +660,20 @@ class _PlannerTabState extends ConsumerState<PlannerTab> {
       return;
     }
     try {
+      // Load existing task titles so the AI never creates duplicates.
+      final existing = await ref
+          .read(taskServiceProvider)
+          .fetchProjectTasks(projectId);
+      final existingTitles =
+          existing.items.map((t) => t.title.toLowerCase()).toSet();
+
+      int created = 0;
+      int skipped = 0;
       for (final task in selected) {
+        if (existingTitles.contains(task.title.toLowerCase())) {
+          skipped++;
+          continue;
+        }
         await ref.read(taskServiceProvider).createTask(
               projectId: projectId,
               title: task.title,
@@ -656,12 +682,14 @@ class _PlannerTabState extends ConsumerState<PlannerTab> {
               dueDate:
                   task.dueDate == null ? null : DateTime.tryParse(task.dueDate!),
             );
+        created++;
       }
       await ref.read(projectTasksProvider(projectId).notifier).refresh();
       if (context.mounted) {
         showAppSnackBar(
           context,
-          'Created ${selected.length} task(s) from the AI plan.',
+          'Created $created task(s) from the AI plan.'
+              '${skipped > 0 ? ' ($skipped already existed, skipped)' : ''}',
         );
       }
     } catch (e) {
@@ -698,6 +726,25 @@ class _PlannerTabState extends ConsumerState<PlannerTab> {
       return;
     }
     try {
+      // Resolve the AI-proposed assignee name to a project member. If the
+      // name does not match any member of the project, the task is assigned
+      // to the whole project (assigneeId = null).
+      int? assigneeId;
+      if (proposal.assignee != null && proposal.assignee!.isNotEmpty) {
+        final membersState = ref.read(visibleMembersProvider);
+        if (membersState.hasValue) {
+          Account? matched;
+          for (final m in membersState.value!.items) {
+            if (m.projectId == projectId &&
+                m.name.toLowerCase() == proposal.assignee!.toLowerCase()) {
+              matched = m;
+              break;
+            }
+          }
+          assigneeId = matched?.id;
+        }
+      }
+
       await ref.read(taskServiceProvider).createTask(
             projectId: projectId,
             title: proposal.title,
@@ -706,6 +753,7 @@ class _PlannerTabState extends ConsumerState<PlannerTab> {
             dueDate: proposal.dueDate == null
                 ? null
                 : DateTime.tryParse(proposal.dueDate!),
+            assigneeId: assigneeId,
           );
       await ref.read(projectTasksProvider(projectId).notifier).refresh();
       if (context.mounted) {
@@ -716,5 +764,65 @@ class _PlannerTabState extends ConsumerState<PlannerTab> {
         showAppSnackBar(context, userMessage(e));
       }
     }
+  }
+
+  /// Shows the subtasks of [task] in a dedicated dialog, separate from the
+  /// normal task list. Subtasks are only visible after entering a task.
+  Future<void> _showSubtasks(BuildContext context, Task task) async {
+    final subtaskService = ref.read(subtaskServiceProvider);
+    List<Subtask> subs;
+    try {
+      subs = await subtaskService.list(task.id);
+    } catch (e) {
+      if (context.mounted) {
+        showAppSnackBar(context, userMessage(e));
+      }
+      return;
+    }
+    if (!context.mounted) return;
+    await showDialog<void>(
+      context: context,
+      builder: (_) => AlertDialog(
+        title: Text('Subtasks — ${task.title}'),
+        content: SizedBox(
+          width: double.maxFinite,
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              if (subs.isEmpty)
+                const Text('No subtasks yet.')
+              else
+                ...subs.map((s) => CheckboxListTile(
+                      value: s.completed,
+                      title: Text(s.title),
+                      subtitle: Text('Order: ${s.sortOrder}'),
+                      controlAffinity: ListTileControlAffinity.leading,
+                      contentPadding: EdgeInsets.zero,
+                      dense: true,
+                      onChanged: (v) async {
+                        await subtaskService.update(
+                          subtaskId: s.id,
+                          completed: v ?? false,
+                        );
+                        if (context.mounted) {
+                          showAppSnackBar(
+                            context,
+                            'Subtask updated.',
+                          );
+                        }
+                      },
+                    )),
+            ],
+          ),
+        ),
+        actions: [
+          FilledButton(
+            onPressed: () => Navigator.of(context).pop(),
+            child: const Text('Close'),
+          ),
+        ],
+      ),
+    );
   }
 }

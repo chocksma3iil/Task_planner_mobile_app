@@ -139,26 +139,21 @@ class _TaskFormDialogState extends ConsumerState<TaskFormDialog> {
       if (selected == null || selected.isEmpty || !mounted) {
         return;
       }
-      final service = ref.read(subtaskServiceProvider);
-      final created = <Map<String, dynamic>>[];
+      final added = <Map<String, dynamic>>[];
       for (final subtask in selected) {
-        final result = await service.create(
-          taskId: task.id,
-          title: subtask.title,
-          sortOrder: _nextSortOrder++,
-        );
-        created.add({
-          'id': result.id,
-          'title': result.title,
-          'completed': result.completed,
-          'sort_order': result.sortOrder,
+        added.add({
+          'id': null,
+          'title': subtask.title,
+          'completed': false,
+          'sort_order': _nextSortOrder++,
+          '_new': true,
         });
       }
       if (!mounted) {
         return;
       }
-      setState(() => _subtasks.addAll(created));
-      showAppSnackBar(context, 'Added ${created.length} subtask(s).');
+      setState(() => _subtasks.addAll(added));
+      showAppSnackBar(context, 'Added ${added.length} subtask(s).');
     } catch (e) {
       if (mounted) {
         showAppSnackBar(context, userMessage(e));

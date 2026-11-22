@@ -20,6 +20,7 @@ class TaskTile extends StatelessWidget {
     this.canMutate = true,
     this.isSelected = false,
     this.onComment,
+    this.onViewSubtasks,
   });
 
   final Task task;
@@ -31,6 +32,7 @@ class TaskTile extends StatelessWidget {
   final bool canMutate;
   final bool isSelected;
   final VoidCallback? onComment;
+  final VoidCallback? onViewSubtasks;
 
   @override
   Widget build(BuildContext context) {
@@ -122,6 +124,13 @@ class TaskTile extends StatelessWidget {
                   icon: Icon(Icons.delete_outline, color: scheme.outline),
                   onPressed: onDelete,
                 ),
+                if (onViewSubtasks != null)
+                  IconButton(
+                    tooltip: 'View subtasks',
+                    icon: const Icon(Icons.checklist_outlined, size: 20),
+                    color: scheme.onSurfaceVariant,
+                    onPressed: onViewSubtasks,
+                  ),
               ],
             ),
           ),

@@ -199,18 +199,20 @@ def notify_member_added(
     member: Assignee,
     actor: Assignee,
     project_name: str,
+    password: str | None = None,
 ) -> None:
     """A new member was added to a project; notify them."""
     if member.id == actor.id:
         return
+    body = f"{actor.name} added you to project '{project_name}'."
+    if password:
+        body += f" Your login password is: {password}"
     _notify(
         db,
         user=member,
         n_type="member_added",
         title=f"Added to project: {project_name}",
-        body=(
-            f"{actor.name} added you to project '{project_name}'."
-        ),
+        body=body,
     )
 
 
